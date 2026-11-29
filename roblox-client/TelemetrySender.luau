@@ -19,8 +19,8 @@ local VirtualUser = game:GetService("VirtualUser")
 local GuiService = game:GetService("GuiService")
 local TeleportService = game:GetService("TeleportService")
 
-local API_URL = "https://nexuse-website.vercel.app/api/telemetry"
-local MATCH_LOG_API_URL = "https://nexuse-website.vercel.app/api/match-logs"
+local API_URL = "https://exclude-seeing-terminology-canal.trycloudflare.com/api/telemetry"
+local MATCH_LOG_API_URL = "https://exclude-seeing-terminology-canal.trycloudflare.com/api/match-logs"
 local SEND_INTERVAL = 15 -- ส่งข้อมูลทุกๆ 15 วินาที
 local AA_LOBBY_PLACE_ID = 8304191830
 local AA_UNIVERSE_ID = 3183403065
