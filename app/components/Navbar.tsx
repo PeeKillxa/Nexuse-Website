@@ -9,7 +9,7 @@ const navItems: { href: string; label: string; icon: NavIconName }[] = [
   { href: "/", label: "ภาพรวม", icon: "overview" },
   { href: "/customers", label: "บัญชีลูกค้า", icon: "customers" },
   { href: "/finance", label: "การเงิน", icon: "finance" },
-  { href: "/party", label: "ปาร์ตี้", icon: "party" },
+  { href: "/party", label: "สั่งการสคริปต์", icon: "party" },
 ];
 
 function NavIcon({ name }: { name: NavIconName }) {
