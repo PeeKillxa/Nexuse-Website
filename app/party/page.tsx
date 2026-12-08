@@ -20,6 +20,112 @@ interface RemoteClient {
   config: Record<string, Record<string, unknown>>;
 }
 
+type QuickActionColor =
+  | "amber"
+  | "cyan"
+  | "rose"
+  | "indigo"
+  | "emerald"
+  | "purple"
+  | "slate";
+
+interface QuickActionPreset {
+  id: string;
+  name: string;
+  icon: string;
+  color: QuickActionColor;
+  quick_action?: string;
+  config?: Record<string, unknown>;
+  updated_at: number;
+}
+
+const PRESET_ICON_OPTIONS = [
+  "☀️",
+  "📖",
+  "🔥",
+  "💎",
+  "🌀",
+  "⚡",
+  "🛑",
+  "🏠",
+  "👁️",
+  "💾",
+  "🔄",
+  "🏆",
+];
+
+const PRESET_COLOR_STYLES: Record<
+  QuickActionColor,
+  { label: string; btn: string }
+> = {
+  amber: {
+    label: "ส้ม/ทอง",
+    btn: "border-amber-400/40 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30",
+  },
+  cyan: {
+    label: "ฟ้า",
+    btn: "border-cyan-400/40 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30",
+  },
+  emerald: {
+    label: "เขียว",
+    btn: "border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25",
+  },
+  rose: {
+    label: "แดง",
+    btn: "border-rose-400/40 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30",
+  },
+  indigo: {
+    label: "น้ำเงิน",
+    btn: "border-indigo-400/40 bg-indigo-500/20 text-indigo-200 hover:bg-indigo-500/30",
+  },
+  purple: {
+    label: "ม่วง",
+    btn: "border-purple-400/40 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25",
+  },
+  slate: {
+    label: "เทา",
+    btn: "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10",
+  },
+};
+
+const QUICK_ACTION_BUILTINS: { value: string; label: string }[] = [
+  { value: "", label: "ไม่มี (ใช้เฉพาะ Config ที่แนบ)" },
+  { value: "start_summer_farm", label: "☀️ เปิดโหมด Summer Hunt" },
+  { value: "start_story_farm", label: "📖 เปิดโหมด Story Farm" },
+  { value: "stop_all", label: "🛑 หยุดบอททั้งหมด" },
+  { value: "rejoin_lobby", label: "🏠 วาร์ปกลับ Lobby" },
+  { value: "toggle_ui", label: "👁️ ซ่อน/เปิดหน้าต่าง UI" },
+  { value: "save_config", label: "💾 เซฟ Config ลงไฟล์" },
+  { value: "reload_hub", label: "🔄 รีโหลด Hub" },
+];
+
+function summarizeConfigText(raw: string): { valid: boolean; summary: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { valid: true, summary: "" };
+  try {
+    const cleaned = trimmed.startsWith("BBP1;") ? trimmed.slice(5) : trimmed;
+    const obj = JSON.parse(cleaned) as Record<string, Record<string, unknown>>;
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+      return { valid: false, summary: "ต้องเป็น JSON Object หรือโค้ด BBP1;..." };
+    }
+    const parts: string[] = [];
+    if (obj.summer?.AutoJoinSummerHunt) parts.push("☀️ Summer Hunt: ON");
+    if (obj.main?.AutoJoin) {
+      parts.push(`🏰 AutoJoin: ${String(obj.main.ModeKind || "Story")} (${String(obj.main.WorldId || "-")})`);
+    }
+    if (obj.place?.AutoPlace) parts.push("⚔️ AutoPlace: ON");
+    if (obj.main?.AutoLeave) parts.push("🚪 AutoLeave: ON");
+    if (obj.main?.AutoReplay) parts.push("🔁 AutoReplay: ON");
+    if (obj.webhook?.Enabled) parts.push("🔔 Webhook: ON");
+    return {
+      valid: true,
+      summary: parts.length > 0 ? parts.join(" | ") : `JSON ถูกต้อง (${Object.keys(obj).join(", ")})`,
+    };
+  } catch {
+    return { valid: false, summary: "❌ โค้ด BBP1; / JSON ไม่ถูกต้อง" };
+  }
+}
+
 type ControlTab =
   | "place"
   | "main"
@@ -213,6 +319,16 @@ function TextInputRow({
 
 export default function RemoteScriptControlPage() {
   const [clients, setClients] = useState<RemoteClient[]>([]);
+  const [presets, setPresets] = useState<QuickActionPreset[]>([]);
+  const [managePresetsMode, setManagePresetsMode] = useState<boolean>(false);
+  const [showPresetModal, setShowPresetModal] = useState<boolean>(false);
+  const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
+  const [presetName, setPresetName] = useState<string>("");
+  const [presetIcon, setPresetIcon] = useState<string>("☀️");
+  const [presetColor, setPresetColor] = useState<QuickActionColor>("amber");
+  const [presetQuickAction, setPresetQuickAction] = useState<string>("");
+  const [presetConfigRaw, setPresetConfigRaw] = useState<string>("");
+  const [savingPreset, setSavingPreset] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [storageMode, setStorageMode] = useState<string>("local-kv");
   const [inspectedId, setInspectedId] = useState<number | null>(null);
@@ -237,6 +353,9 @@ export default function RemoteScriptControlPage() {
       if (data.ok && Array.isArray(data.clients)) {
         const list = data.clients as RemoteClient[];
         setClients(list);
+        if (Array.isArray(data.presets)) {
+          setPresets(data.presets as QuickActionPreset[]);
+        }
         if (data.storage_mode) setStorageMode(String(data.storage_mode));
         setInspectedId((prev) => {
           if (prev && list.some((c) => c.user_id === prev)) return prev;
@@ -346,8 +465,141 @@ export default function RemoteScriptControlPage() {
     sendCommand("patch_config", { [section]: patch }, label, section, patch);
   };
 
-  const sendQuickAction = (actionName: string, label: string) => {
-    sendCommand("quick_action", { name: actionName }, label);
+  const handleRunPreset = async (preset: QuickActionPreset) => {
+    if (targetIds.length === 0) {
+      showToast("⚠️ กรุณาเลือกไอดีเป้าหมายอย่างน้อย 1 ไอดี");
+      return;
+    }
+    setBusyCmd(true);
+    try {
+      const res = await fetch("/api/remote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "run_preset",
+          preset_id: preset.id,
+          target_user_ids: targetIds,
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        const names = targetClients.map((c) => `@${c.username}`).join(", ");
+        showToast(
+          `⚡ ใช้คำสั่งด่วน "${preset.name}" → ${names || `${targetIds.length} ไอดี`}`
+        );
+      } else {
+        showToast(`❌ ${data.error || "สั่งไม่สำเร็จ"}`);
+      }
+    } catch {
+      showToast("❌ เชื่อมต่อเซิร์ฟเวอร์ไม่ได้");
+    } finally {
+      setBusyCmd(false);
+    }
+  };
+
+  const openCreatePresetModal = () => {
+    setEditingPresetId(null);
+    setPresetName("");
+    setPresetIcon("⚡");
+    setPresetColor("amber");
+    setPresetQuickAction("");
+    setPresetConfigRaw("");
+    setShowPresetModal(true);
+  };
+
+  const openEditPresetModal = (preset: QuickActionPreset) => {
+    setEditingPresetId(preset.id);
+    setPresetName(preset.name);
+    setPresetIcon(preset.icon || "⚡");
+    setPresetColor(preset.color || "cyan");
+    setPresetQuickAction(preset.quick_action || "");
+    setPresetConfigRaw(
+      preset.config && Object.keys(preset.config).length > 0
+        ? `BBP1;${JSON.stringify(preset.config)}`
+        : ""
+    );
+    setShowPresetModal(true);
+  };
+
+  const handleSavePreset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!presetName.trim()) {
+      showToast("⚠️ กรุณาตั้งชื่อคำสั่งด่วน");
+      return;
+    }
+    if (!presetConfigRaw.trim() && !presetQuickAction) {
+      showToast("⚠️ กรุณาใส่ Config หรือเลือกคำสั่งเสริมอย่างน้อย 1 อย่าง");
+      return;
+    }
+    setSavingPreset(true);
+    try {
+      const res = await fetch("/api/remote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save_preset",
+          id: editingPresetId || undefined,
+          name: presetName.trim(),
+          icon: presetIcon.trim() || "⚡",
+          color: presetColor,
+          quick_action: presetQuickAction,
+          config_raw: presetConfigRaw.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.presets)) {
+        setPresets(data.presets);
+        setShowPresetModal(false);
+        showToast(
+          editingPresetId
+            ? `✅ แก้ไขคำสั่งด่วน "${presetName.trim()}" แล้ว`
+            : `🎉 สร้างคำสั่งด่วน "${presetName.trim()}" เรียบร้อย!`
+        );
+      } else {
+        showToast(`❌ ${data.error || "บันทึกไม่สำเร็จ"}`);
+      }
+    } catch {
+      showToast("❌ เชื่อมต่อเซิร์ฟเวอร์ไม่ได้");
+    } finally {
+      setSavingPreset(false);
+    }
+  };
+
+  const handleDeletePreset = async (preset: QuickActionPreset) => {
+    if (!confirm(`ต้องการลบคำสั่งด่วน "${preset.name}" ใช่หรือไม่?`)) return;
+    try {
+      const res = await fetch("/api/remote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete_preset", id: preset.id }),
+      });
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.presets)) {
+        setPresets(data.presets);
+        showToast(`🗑️ ลบคำสั่งด่วน "${preset.name}" แล้ว`);
+      }
+    } catch {
+      showToast("❌ ลบไม่สำเร็จ");
+    }
+  };
+
+  const handleResetPresets = async () => {
+    if (!confirm("ต้องการคืนค่าปุ่มคำสั่งด่วนเริ่มต้นทั้งหมดหรือไม่?")) return;
+    try {
+      const res = await fetch("/api/remote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset_presets" }),
+      });
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.presets)) {
+        setPresets(data.presets);
+        setManagePresetsMode(false);
+        showToast("🔄 คืนค่าคำสั่งด่วนเริ่มต้นเรียบร้อย");
+      }
+    } catch {
+      // ignore
+    }
   };
 
   const handleCopyConfigToSelected = async () => {
@@ -680,71 +932,99 @@ export default function RemoteScriptControlPage() {
             </div>
 
             {/* Quick Actions Bar */}
-            <div className="rounded-3xl border border-white/10 bg-slate-900/75 p-4 space-y-2.5">
-              <div className="text-xs font-black uppercase tracking-wider text-slate-400">
-                ⚡ คำสั่งด่วน (ยิงตรงเข้าไอดีเป้าหมาย)
+            <div className="rounded-3xl border border-white/10 bg-slate-900/75 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-black uppercase tracking-wider text-slate-400">
+                  ⚡ คำสั่งด่วน ({presets.length} ปุ่ม — ยิงตรงเข้าไอดีเป้าหมาย)
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={openCreatePresetModal}
+                    className="rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/30 transition"
+                  >
+                    ＋ สร้างคำสั่งด่วน
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManagePresetsMode((v) => !v)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                      managePresetsMode
+                        ? "border-amber-400/50 bg-amber-500/25 text-amber-200"
+                        : "border-white/15 bg-white/5 text-slate-300 hover:bg-white/10"
+                    }`}
+                  >
+                    {managePresetsMode ? "✓ เสร็จสิ้น" : "✏️ แก้ไข / ลบปุ่ม"}
+                  </button>
+                  {managePresetsMode && (
+                    <button
+                      type="button"
+                      onClick={handleResetPresets}
+                      className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] font-bold text-slate-400 hover:text-white"
+                      title="คืนค่าปุ่มเริ่มต้น"
+                    >
+                      ↺ คืนค่าเดิม
+                    </button>
+                  )}
+                </div>
               </div>
+
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={busyCmd || !inspectedClient}
-                  onClick={() =>
-                    sendQuickAction("start_summer_farm", "เริ่มฟาร์ม Summer Hunt")
-                  }
-                  className="rounded-xl border border-amber-400/40 bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
-                >
-                  ☀️ เริ่มฟาร์ม Summer Hunt
-                </button>
-                <button
-                  type="button"
-                  disabled={busyCmd || !inspectedClient}
-                  onClick={() =>
-                    sendQuickAction("start_story_farm", "เริ่มฟาร์ม Story")
-                  }
-                  className="rounded-xl border border-cyan-400/40 bg-cyan-500/20 px-3 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-50"
-                >
-                  📖 เริ่มฟาร์ม Story
-                </button>
-                <button
-                  type="button"
-                  disabled={busyCmd || !inspectedClient}
-                  onClick={() => sendQuickAction("stop_all", "หยุดบอททั้งหมด")}
-                  className="rounded-xl border border-rose-400/40 bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/30 disabled:opacity-50"
-                >
-                  🛑 หยุดบอททั้งหมด
-                </button>
-                <button
-                  type="button"
-                  disabled={busyCmd || !inspectedClient}
-                  onClick={() => sendQuickAction("rejoin_lobby", "กลับ Lobby")}
-                  className="rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3 py-2 text-xs font-bold text-indigo-200 hover:bg-indigo-500/30 disabled:opacity-50"
-                >
-                  🏠 วาร์ปกลับ Lobby
-                </button>
-                <button
-                  type="button"
-                  disabled={busyCmd || !inspectedClient}
-                  onClick={() => sendQuickAction("toggle_ui", "ซ่อน/เปิดหน้าต่าง UI")}
-                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-bold text-slate-200 hover:bg-white/10 disabled:opacity-50"
-                >
-                  👁️ ซ่อน/เปิด UI
-                </button>
-                <button
-                  type="button"
-                  disabled={busyCmd || !inspectedClient}
-                  onClick={() => sendQuickAction("save_config", "เซฟ Config ลงไฟล์")}
-                  className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
-                >
-                  💾 เซฟ Config
-                </button>
-                <button
-                  type="button"
-                  disabled={busyCmd || !inspectedClient}
-                  onClick={() => sendQuickAction("reload_hub", "รีโหลดสคริปต์")}
-                  className="rounded-xl border border-purple-400/40 bg-purple-500/15 px-3 py-2 text-xs font-bold text-purple-200 hover:bg-purple-500/25 disabled:opacity-50"
-                >
-                  🔄 รีโหลด Hub
-                </button>
+                {presets.map((preset) => {
+                  const style =
+                    PRESET_COLOR_STYLES[preset.color || "cyan"]?.btn ||
+                    PRESET_COLOR_STYLES.cyan.btn;
+                  const hasCfg =
+                    Boolean(preset.config) &&
+                    Object.keys(preset.config || {}).length > 0;
+                  return (
+                    <div
+                      key={preset.id}
+                      className="inline-flex items-center gap-1"
+                    >
+                      <button
+                        type="button"
+                        disabled={busyCmd || !inspectedClient}
+                        onClick={() => handleRunPreset(preset)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${style}`}
+                        title={
+                          hasCfg
+                            ? "กดเพื่อส่ง Config + คำสั่งด่วนนี้เข้าไอดีเป้าหมาย"
+                            : "กดเพื่อส่งคำสั่งด่วนนี้เข้าไอดีเป้าหมาย"
+                        }
+                      >
+                        <span>{preset.icon || "⚡"}</span>
+                        <span>{preset.name}</span>
+                        {hasCfg && (
+                          <span className="rounded bg-black/30 px-1.5 py-0.2 text-[9px] font-black uppercase tracking-wider border border-white/15">
+                            CFG
+                          </span>
+                        )}
+                      </button>
+                      {managePresetsMode && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openEditPresetModal(preset)}
+                            className="rounded-lg border border-white/15 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-white/10"
+                            title="แก้ไขคำสั่งด่วนนี้"
+                          >
+                            ✏️
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePreset(preset)}
+                            className="rounded-lg border border-rose-500/35 bg-rose-950/60 px-2 py-1.5 text-[11px] text-rose-300 hover:bg-rose-500/25"
+                            title="ลบคำสั่งด่วนนี้"
+                          >
+                            🗑️
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+
                 {clients.length > 1 && inspectedClient && (
                   <button
                     type="button"
@@ -1334,6 +1614,187 @@ export default function RemoteScriptControlPage() {
           </section>
         </div>
       </main>
+
+      {/* Create / Edit Quick Action Modal */}
+      {showPresetModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-2xl rounded-3xl border border-white/15 bg-slate-900 p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
+              <h3 className="text-base sm:text-lg font-black text-white">
+                {editingPresetId
+                  ? "✏️ แก้ไขคำสั่งด่วน"
+                  : "＋ สร้างคำสั่งด่วนใหม่"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPresetModal(false)}
+                className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-bold text-slate-400 hover:text-white"
+              >
+                ✕ ปิด
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePreset} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="block text-xs font-bold text-slate-300">
+                    ชื่อปุ่มคำสั่งด่วน <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={presetName}
+                    onChange={(e) => setPresetName(e.target.value)}
+                    placeholder="เช่น ฟาร์ม Summer Hunt (สูตรหลัก)"
+                    className="w-full rounded-xl border border-white/15 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-300">
+                    สีปุ่ม
+                  </label>
+                  <select
+                    value={presetColor}
+                    onChange={(e) =>
+                      setPresetColor(e.target.value as QuickActionColor)
+                    }
+                    className="w-full rounded-xl border border-white/15 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-cyan-200 font-bold focus:outline-none"
+                  >
+                    {Object.entries(PRESET_COLOR_STYLES).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-300">
+                  ไอคอนปุ่ม
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {PRESET_ICON_OPTIONS.map((ic) => (
+                    <button
+                      key={ic}
+                      type="button"
+                      onClick={() => setPresetIcon(ic)}
+                      className={`h-8 w-8 rounded-lg border text-sm transition ${
+                        presetIcon === ic
+                          ? "border-cyan-400 bg-cyan-500/25"
+                          : "border-white/10 bg-slate-950 hover:bg-white/10"
+                      }`}
+                    >
+                      {ic}
+                    </button>
+                  ))}
+                  <input
+                    type="text"
+                    value={presetIcon}
+                    onChange={(e) => setPresetIcon(e.target.value)}
+                    className="w-16 rounded-lg border border-white/15 bg-slate-950 px-2 py-1 text-center text-xs text-white focus:outline-none"
+                    placeholder="อื่นๆ"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-300">
+                  คำสั่งเสริมในเกม (ไม่บังคับ — ถ้าวาง Config ด้านล่างแล้วเลือก &quot;ไม่มี&quot; ได้เลย)
+                </label>
+                <select
+                  value={presetQuickAction}
+                  onChange={(e) => setPresetQuickAction(e.target.value)}
+                  className="w-full rounded-xl border border-white/15 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-white focus:outline-none"
+                >
+                  {QUICK_ACTION_BUILTINS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-2 rounded-2xl border border-cyan-400/25 bg-slate-950/75 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-cyan-200">
+                    ⚙️ Config ประจำปุ่ม (วางโค้ด `BBP1;...` หรือ JSON)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {inspectedClient && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPresetConfigRaw(
+                            `BBP1;${JSON.stringify({
+                              version: 3,
+                              ...(inspectedClient.config || {}),
+                            })}`
+                          )
+                        }
+                        className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                      >
+                        📥 ดึง Config ของ @{inspectedClient.username}
+                      </button>
+                    )}
+                    {presetConfigRaw && (
+                      <button
+                        type="button"
+                        onClick={() => setPresetConfigRaw("")}
+                        className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-400 hover:text-white"
+                      >
+                        ล้าง Config
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <textarea
+                  rows={6}
+                  value={presetConfigRaw}
+                  onChange={(e) => setPresetConfigRaw(e.target.value)}
+                  placeholder='วาง BBP1;{"misc":...,"summer":...,"place":...} หรือเว้นว่างถ้าใช้เฉพาะคำสั่งเสริม'
+                  className="w-full rounded-xl border border-white/15 bg-slate-900 p-2.5 text-xs font-mono text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                />
+                {(() => {
+                  const info = summarizeConfigText(presetConfigRaw);
+                  if (!info.summary) return null;
+                  return (
+                    <div
+                      className={`text-[11px] font-semibold ${
+                        info.valid ? "text-emerald-300" : "text-rose-400"
+                      }`}
+                    >
+                      {info.summary}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowPresetModal(false)}
+                  className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-bold text-slate-300 hover:bg-white/10"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPreset}
+                  className="rounded-xl border border-cyan-400/50 bg-cyan-500/25 px-5 py-2 text-xs font-black text-cyan-100 hover:bg-cyan-500/35 disabled:opacity-50"
+                >
+                  {savingPreset
+                    ? "กำลังบันทึก..."
+                    : editingPresetId
+                    ? "💾 บันทึกการแก้ไข"
+                    : "＋ สร้างคำสั่งด่วน"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

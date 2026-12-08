@@ -3,6 +3,7 @@ import { hasVercelKV, isLocalKvMode, kvCommand } from "@/app/lib/kv-config";
 
 const KV_REMOTE_CLIENTS_KEY = "roblox:remote:clients:v1";
 const KV_REMOTE_COMMANDS_KEY = "roblox:remote:commands:v1";
+const KV_REMOTE_PRESETS_KEY = "roblox:remote:presets:v1";
 const ONLINE_TIMEOUT_SECONDS = 25;
 const MAX_COMMANDS_PER_USER = 30;
 
@@ -43,6 +44,130 @@ export interface RemoteCommand {
   created_at: number;
   type: RemoteCommandType;
   payload: Record<string, unknown>;
+}
+
+export type QuickActionColor =
+  | "amber"
+  | "cyan"
+  | "rose"
+  | "indigo"
+  | "emerald"
+  | "purple"
+  | "slate";
+
+export interface QuickActionPreset {
+  id: string;
+  name: string;
+  icon: string;
+  color: QuickActionColor;
+  quick_action?: string;
+  config?: Record<string, unknown>;
+  updated_at: number;
+}
+
+const DEFAULT_QUICK_PRESETS: QuickActionPreset[] = [
+  {
+    id: "preset_start_summer",
+    name: "เริ่มฟาร์ม Summer Hunt",
+    icon: "☀️",
+    color: "amber",
+    quick_action: "start_summer_farm",
+    updated_at: 0,
+  },
+  {
+    id: "preset_start_story",
+    name: "เริ่มฟาร์ม Story",
+    icon: "📖",
+    color: "cyan",
+    quick_action: "start_story_farm",
+    updated_at: 0,
+  },
+  {
+    id: "preset_stop_all",
+    name: "หยุดบอททั้งหมด",
+    icon: "🛑",
+    color: "rose",
+    quick_action: "stop_all",
+    updated_at: 0,
+  },
+  {
+    id: "preset_rejoin_lobby",
+    name: "วาร์ปกลับ Lobby",
+    icon: "🏠",
+    color: "indigo",
+    quick_action: "rejoin_lobby",
+    updated_at: 0,
+  },
+  {
+    id: "preset_toggle_ui",
+    name: "ซ่อน/เปิด UI",
+    icon: "👁️",
+    color: "slate",
+    quick_action: "toggle_ui",
+    updated_at: 0,
+  },
+  {
+    id: "preset_save_config",
+    name: "เซฟ Config",
+    icon: "💾",
+    color: "emerald",
+    quick_action: "save_config",
+    updated_at: 0,
+  },
+  {
+    id: "preset_reload_hub",
+    name: "รีโหลด Hub",
+    icon: "🔄",
+    color: "purple",
+    quick_action: "reload_hub",
+    updated_at: 0,
+  },
+];
+
+async function loadQuickPresets(): Promise<QuickActionPreset[]> {
+  if (!hasVercelKV()) return DEFAULT_QUICK_PRESETS;
+  const raw = await kvCommand<string>(["GET", KV_REMOTE_PRESETS_KEY]);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as QuickActionPreset[];
+    } catch {
+      // ignore corrupted presets
+    }
+  }
+  await kvCommand([
+    "SET",
+    KV_REMOTE_PRESETS_KEY,
+    JSON.stringify(DEFAULT_QUICK_PRESETS),
+    "NX",
+  ]);
+  return DEFAULT_QUICK_PRESETS;
+}
+
+async function saveQuickPresets(presets: QuickActionPreset[]): Promise<void> {
+  if (!hasVercelKV()) return;
+  await kvCommand(["SET", KV_REMOTE_PRESETS_KEY, JSON.stringify(presets)]);
+}
+
+function parsePresetConfigInput(
+  raw: unknown
+): Record<string, unknown> | undefined {
+  if (!raw) return undefined;
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    return Object.keys(obj).length > 0 ? obj : undefined;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const cleaned = trimmed.startsWith("BBP1;") ? trimmed.slice(5) : trimmed;
+    const parsed = JSON.parse(cleaned);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("Config must be a JSON object or BBP1; code");
+    }
+    return parsed as Record<string, unknown>;
+  }
+  return undefined;
 }
 
 function nowSeconds(): number {
@@ -151,11 +276,14 @@ export async function GET() {
       return (b.last_seen || 0) - (a.last_seen || 0);
     });
 
+    const presets = await loadQuickPresets();
+
     return NextResponse.json(
       {
         ok: true,
         server_time: nowSec,
         clients,
+        presets,
         storage_mode: isLocalKvMode() ? "local-kv" : "vercel-kv",
       },
       { status: 200, headers: CORS_HEADERS }
@@ -397,6 +525,163 @@ export async function POST(req: NextRequest) {
       await kvCommand(["HDEL", KV_REMOTE_COMMANDS_KEY, uidKey]);
       return NextResponse.json(
         { ok: true, removed: userId },
+        { status: 200, headers: CORS_HEADERS }
+      );
+    }
+
+    // 6. Save (create or update) a custom Quick Action Preset
+    if (action === "save_preset") {
+      const name = String(body.name || "").trim();
+      if (!name) {
+        return NextResponse.json(
+          { ok: false, error: "ต้องระบุชื่อคำสั่งด่วน" },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+
+      let parsedConfig: Record<string, unknown> | undefined;
+      try {
+        parsedConfig = parsePresetConfigInput(body.config_raw ?? body.config);
+      } catch (cfgErr) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              cfgErr instanceof Error
+                ? cfgErr.message
+                : "รูปแบบ Config ไม่ถูกต้อง",
+          },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+
+      const quickAction = String(body.quick_action || "").trim() || undefined;
+      if (!parsedConfig && !quickAction) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "ต้องใส่ Config หรือเลือกคำสั่งเสริมอย่างน้อย 1 อย่าง",
+          },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+
+      const allowedColors: QuickActionColor[] = [
+        "amber",
+        "cyan",
+        "rose",
+        "indigo",
+        "emerald",
+        "purple",
+        "slate",
+      ];
+      const reqColor = String(body.color || "cyan") as QuickActionColor;
+      const color = allowedColors.includes(reqColor) ? reqColor : "cyan";
+      const icon = String(body.icon || "⚡").trim() || "⚡";
+
+      const presets = await loadQuickPresets();
+      const presetId = String(body.id || "").trim();
+      const existingIdx = presetId
+        ? presets.findIndex((p) => p.id === presetId)
+        : -1;
+
+      const nextPreset: QuickActionPreset = {
+        id:
+          existingIdx >= 0
+            ? presetId
+            : `preset_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        icon,
+        color,
+        quick_action: quickAction,
+        config: parsedConfig,
+        updated_at: nowSec,
+      };
+
+      const nextList = [...presets];
+      if (existingIdx >= 0) {
+        nextList[existingIdx] = nextPreset;
+      } else {
+        nextList.push(nextPreset);
+      }
+
+      await saveQuickPresets(nextList);
+      return NextResponse.json(
+        { ok: true, preset: nextPreset, presets: nextList },
+        { status: 200, headers: CORS_HEADERS }
+      );
+    }
+
+    // 7. Delete a Quick Action Preset
+    if (action === "delete_preset") {
+      const presetId = String(body.id || "").trim();
+      if (!presetId) {
+        return NextResponse.json(
+          { ok: false, error: "preset id required" },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+      const presets = await loadQuickPresets();
+      const nextList = presets.filter((p) => p.id !== presetId);
+      await saveQuickPresets(nextList);
+      return NextResponse.json(
+        { ok: true, deleted: presetId, presets: nextList },
+        { status: 200, headers: CORS_HEADERS }
+      );
+    }
+
+    // 8. Reset Quick Action Presets back to defaults
+    if (action === "reset_presets") {
+      await saveQuickPresets(DEFAULT_QUICK_PRESETS);
+      return NextResponse.json(
+        { ok: true, presets: DEFAULT_QUICK_PRESETS },
+        { status: 200, headers: CORS_HEADERS }
+      );
+    }
+
+    // 9. Run a Quick Action Preset against specific target_user_ids
+    if (action === "run_preset") {
+      const presetId = String(body.preset_id || "").trim();
+      const targetIds = parseTargetUserIds(body.target_user_ids);
+      if (!presetId || targetIds.length === 0) {
+        return NextResponse.json(
+          { ok: false, error: "preset_id and target_user_ids are required" },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+      const presets = await loadQuickPresets();
+      const preset = presets.find((p) => p.id === presetId);
+      if (!preset) {
+        return NextResponse.json(
+          { ok: false, error: "Preset not found" },
+          { status: 404, headers: CORS_HEADERS }
+        );
+      }
+
+      for (const uid of targetIds) {
+        const uidKey = String(uid);
+        const queue = await getClientCommands(uidKey);
+        if (preset.config && Object.keys(preset.config).length > 0) {
+          queue.push({
+            id: makeCommandId(),
+            created_at: nowSec,
+            type: "import_config",
+            payload: { config: preset.config },
+          });
+        }
+        if (preset.quick_action) {
+          queue.push({
+            id: makeCommandId(),
+            created_at: nowSec,
+            type: "quick_action",
+            payload: { name: preset.quick_action },
+          });
+        }
+        await saveClientCommands(uidKey, queue);
+      }
+
+      return NextResponse.json(
+        { ok: true, preset, queued_for: targetIds, count: targetIds.length },
         { status: 200, headers: CORS_HEADERS }
       );
     }
