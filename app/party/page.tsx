@@ -384,15 +384,16 @@ export default function RemoteScriptControlPage() {
   const handleImportConfig = async () => {
     const raw = importDraft.trim();
     if (!raw) {
-      showToast("⚠️ กรุณาวาง JSON Config ก่อน");
+      showToast("⚠️ กรุณาวาง JSON หรือโค้ด BBP1;... ก่อน");
       return;
     }
     try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const cleaned = raw.startsWith("BBP1;") ? raw.slice(5) : raw;
+      const parsed = JSON.parse(cleaned) as Record<string, unknown>;
       await sendCommand("import_config", { config: parsed }, "นำเข้า Config");
       setImportDraft("");
     } catch {
-      showToast("❌ JSON Config ไม่ถูกต้อง");
+      showToast("❌ โค้ด/JSON Config ไม่ถูกต้อง");
     }
   };
 
