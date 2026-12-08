@@ -820,7 +820,16 @@ export default function RemoteScriptControlPage() {
                           <img
                             src={c.avatar_url}
                             alt={c.username}
-                            className="h-10 w-10 rounded-xl border border-white/10 bg-slate-800 shrink-0"
+                            className="h-10 w-10 rounded-xl border border-white/10 bg-slate-800 object-cover shrink-0"
+                            onError={(e) => {
+                              const img = e.currentTarget;
+                              if (img.dataset.fallbackApplied) return;
+                              img.dataset.fallbackApplied = "1";
+                              const ch = (c.username || "R").slice(0, 2).toUpperCase();
+                              img.src = `data:image/svg+xml;utf8,${encodeURIComponent(
+                                `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#0f172a"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#67e8f9" font-family="sans-serif" font-weight="800" font-size="30">${ch}</text></svg>`
+                              )}`;
+                            }}
                           />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">

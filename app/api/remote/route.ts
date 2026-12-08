@@ -232,6 +232,46 @@ function parseTargetUserIds(raw: unknown): number[] {
   return Array.from(seen);
 }
 
+const avatarCache = new Map<number, string>();
+
+async function resolveRobloxAvatar(
+  userId: number,
+  providedUrl?: string
+): Promise<string> {
+  if (avatarCache.has(userId)) {
+    return avatarCache.get(userId)!;
+  }
+  if (
+    providedUrl &&
+    (providedUrl.includes("rbxcdn.com") || providedUrl.startsWith("data:"))
+  ) {
+    avatarCache.set(userId, providedUrl);
+    return providedUrl;
+  }
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 2000);
+    const res = await fetch(
+      `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`,
+      { signal: controller.signal, cache: "force-cache" }
+    );
+    clearTimeout(timeout);
+    if (res.ok) {
+      const json = (await res.json()) as {
+        data?: Array<{ imageUrl?: string }>;
+      };
+      const imageUrl = json?.data?.[0]?.imageUrl;
+      if (imageUrl) {
+        avatarCache.set(userId, imageUrl);
+        return imageUrl;
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  return `https://www.roblox.com/headshot-thumbnail/image?userId=${userId}&width=150&height=150&format=png`;
+}
+
 function makeCommandId(): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `cmd_${Date.now()}_${rand}`;
@@ -256,19 +296,22 @@ export async function GET() {
     const clientsMap = parseHgetallPairs<RemoteClientRecord>(rawClients);
     const cmdsMap = parseHgetallPairs<RemoteCommand[]>(rawCmds);
 
-    const clients: RemoteClientView[] = Array.from(clientsMap.entries()).map(
-      ([uidKey, rec]) => {
+    const clients: RemoteClientView[] = await Promise.all(
+      Array.from(clientsMap.entries()).map(async ([uidKey, rec]) => {
+        const uid = Number(rec.user_id || uidKey);
         const lastSeen = Number(rec.last_seen || 0);
         const age = Math.max(0, nowSec - lastSeen);
         const q = cmdsMap.get(uidKey);
+        const avatarUrl = await resolveRobloxAvatar(uid, rec.avatar_url);
         return {
           ...rec,
-          user_id: Number(rec.user_id || uidKey),
+          user_id: uid,
+          avatar_url: avatarUrl,
           online: lastSeen > 0 && age <= ONLINE_TIMEOUT_SECONDS,
           seconds_since_seen: age,
           pending_count: Array.isArray(q) ? q.length : 0,
         };
-      }
+      })
     );
 
     clients.sort((a, b) => {
@@ -345,17 +388,19 @@ export async function POST(req: NextRequest) {
       const username = String(
         body.username || existing?.username || `User_${userId}`
       );
+      const providedAvatar =
+        typeof body.avatar_url === "string" && body.avatar_url.includes("rbxcdn.com")
+          ? body.avatar_url
+          : existing?.avatar_url;
+      const avatarUrl = await resolveRobloxAvatar(userId, providedAvatar);
+
       const record: RemoteClientRecord = {
         user_id: userId,
         username,
         display_name: String(
           body.display_name || existing?.display_name || username
         ),
-        avatar_url: String(
-          body.avatar_url ||
-            existing?.avatar_url ||
-            `https://www.roblox.com/headshot-thumbnail/image?userId=${userId}&width=150&height=150&format=png`
-        ),
+        avatar_url: avatarUrl,
         place_id: Number(body.place_id ?? existing?.place_id ?? 0),
         job_id: String(body.job_id ?? existing?.job_id ?? ""),
         in_lobby: Boolean(body.in_lobby ?? existing?.in_lobby ?? false),
